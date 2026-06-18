@@ -2135,8 +2135,17 @@ class BDSim(Runner):
         return bd
 
     def DEBUG(self, debug: str, fmt: str, *args: Any) -> None:
-        context: SimulationContext | None = self._get_context()
+        # Fast path: if the runtime's top-level options have no debug
+        # tags enabled, skip the threadlocal context lookup entirely.
+        # The hot block-evaluation loop calls this on every block per
+        # evaluation — millions of times in a 5 s sim — so the no-op
+        # cost matters. Nested sub-simulations that override debug
+        # locally won't see output unless the parent debug is also on;
+        # that edge case is accepted for the hot-path win.
         assert self.options is not None
+        if not self.options.debug:
+            return
+        context: SimulationContext | None = self._get_context()
         options: OptionsBase = context.options if context is not None else self.options
         if debug[0] in options.debug:
             print(f"DEBUG.{debug:s}: " + fmt.format(*args))
