@@ -739,8 +739,11 @@ class Block(ABC, Port):
 
     def _publish_output_values(self, out: list[Any] | tuple[Any, ...]) -> None:
         """Cache block outputs and publish each port value once to its slot."""
-        self._output_values = list(out)
-        for port, value in enumerate(self._output_values):
+        values = list(out)
+        # Use object.__setattr__ to skip the custom Block.__setattr__ entirely
+        # on this hot-path private write (called once per block per evaluation).
+        object.__setattr__(self, "_output_values", values)
+        for port, value in enumerate(values):
             self._outport_slots[port].value = value
 
     def outport_slot(self, i: int) -> PortValueSlot:
@@ -1140,6 +1143,15 @@ class Block(ABC, Port):
         # gets called for regular attribute settings, as well as for wiring
 
         # on the LHS the ports must be input ports
+
+        # Fast path: private/dunder names never name an input port (those are
+        # always user-facing identifiers like 'u', 'theta', 'x'). The hot
+        # block-evaluation loop only writes to private attributes
+        # (`_output_values`, `_updated`, etc.), so this short-circuit covers
+        # ~all runtime setattrs without touching __dict__ or the inport list.
+        if name[0] == "_":
+            object.__setattr__(self, name, value)
+            return
 
         inport_names = self.__dict__.get("_inport_names")
         if inport_names is not None and name in (inport_names or []):
@@ -1685,8 +1697,11 @@ class Block(ABC, Port):
     # ---------------------------------------------------------------------- #
 
     def reset(self) -> None:
-        self._updated = False
-        self._output_values = [None] * self.nout
+        # Use object.__setattr__ to skip the custom Block.__setattr__ entirely
+        # on these hot-path private writes (called once per block per
+        # evaluation).
+        object.__setattr__(self, "_updated", False)
+        object.__setattr__(self, "_output_values", [None] * self.nout)
         for slot in getattr(self, "_outport_slots", []):
             slot.value = None
 
